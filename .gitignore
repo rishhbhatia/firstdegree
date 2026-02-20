@@ -1,0 +1,15 @@
+# Database & session (sensitive)
+data/contacts.db
+data/session.json
+
+# Logs
+logs/
+
+# Python cache
+__pycache__/
+*.pyc
+*.pyo
+
+# Keep placeholder files
+!data/.gitkeep
+!logs/.gitkeep

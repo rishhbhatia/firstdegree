@@ -1,0 +1,385 @@
+#!/usr/bin/env python3
+"""
+linkedin_bot.py — Browser automation for LinkedIn connection requests.
+Uses Playwright (sync API) with headed Chromium.
+"""
+
+import logging
+import random
+import time
+from pathlib import Path
+
+from playwright.sync_api import sync_playwright, Page, BrowserContext, TimeoutError as PWTimeout
+
+logger = logging.getLogger(__name__)
+
+# LinkedIn login/redirect URL fragments
+LOGIN_URL_FRAGMENTS = (
+    "linkedin.com/login",
+    "linkedin.com/uas/login",
+    "linkedin.com/checkpoint",
+    "linkedin.com/authwall",
+)
+
+USER_AGENT = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+    "AppleWebKit/537.36 (KHTML, like Gecko) "
+    "Chrome/122.0.0.0 Safari/537.36"
+)
+
+
+# ── Helpers ───────────────────────────────────────────────────────────────────
+
+def _is_login_page(url: str) -> bool:
+    return any(frag in url for frag in LOGIN_URL_FRAGMENTS)
+
+
+def _rand_sleep(lo: float, hi: float) -> None:
+    time.sleep(random.uniform(lo, hi))
+
+
+def _type_humanlike(page: Page, text: str) -> None:
+    """Type text character by character with random delays."""
+    for char in text:
+        page.keyboard.type(char)
+        time.sleep(random.uniform(0.05, 0.15))
+
+
+def _find_button_by_text(page: Page, texts: list[str]) -> object | None:
+    """Find a visible button whose trimmed inner text exactly matches one of `texts`."""
+    buttons = page.query_selector_all("button")
+    for btn in buttons:
+        try:
+            btn_text = (btn.inner_text() or "").strip()
+            if btn_text in texts and btn.is_visible():
+                return btn
+        except Exception:
+            continue
+    return None
+
+
+def _find_element_containing_text(page: Page, selector: str, texts: list[str]) -> object | None:
+    """Find any element matching selector whose text contains one of `texts`."""
+    elements = page.query_selector_all(selector)
+    for el in elements:
+        try:
+            el_text = (el.inner_text() or "").strip()
+            if any(t.lower() in el_text.lower() for t in texts) and el.is_visible():
+                return el
+        except Exception:
+            continue
+    return None
+
+
+def _check_modal_error(page: Page) -> str | None:
+    """Check for LinkedIn error modals after sending. Returns error text or None."""
+    error_phrases = [
+        "weekly invitation limit",
+        "something went wrong",
+        "you can't send",
+        "invitation limit",
+        "can't personalize",
+        "unable to send",
+        "reached the limit",
+    ]
+    try:
+        body_text = page.inner_text("body").lower()
+        for phrase in error_phrases:
+            if phrase in body_text:
+                return phrase
+    except Exception:
+        pass
+    return None
+
+
+def _countdown_sleep(seconds: float) -> None:
+    """Sleep with a console countdown every 30 seconds."""
+    remaining = seconds
+    while remaining > 0:
+        chunk = min(30, remaining)
+        print(f"  ⏳ Waiting {int(remaining)}s before next request...", flush=True)
+        time.sleep(chunk)
+        remaining -= chunk
+
+
+# ── Session management ────────────────────────────────────────────────────────
+
+def login_if_needed(page: Page, context: BrowserContext, session_path: str) -> bool:
+    """
+    Navigate to LinkedIn feed. If redirected to login, wait for manual login
+    then save session. Returns True if login was performed, False if session OK.
+    """
+    logger.info("Checking LinkedIn session...")
+    page.goto("https://www.linkedin.com/feed/", wait_until="domcontentloaded", timeout=30000)
+    _rand_sleep(2, 3)
+
+    if not _is_login_page(page.url):
+        logger.info("Session is valid. Current URL: %s", page.url)
+        return False
+
+    # Session expired or not found
+    print("\n" + "=" * 60)
+    print("LinkedIn session expired or not found.")
+    print("Please log in manually in the browser window.")
+    print("You have 3 minutes. Complete any 2FA or CAPTCHA as needed.")
+    print("=" * 60 + "\n")
+
+    deadline = time.time() + 180  # 3 minutes
+    while time.time() < deadline:
+        time.sleep(2)
+        current_url = page.url
+        if not _is_login_page(current_url) and "linkedin.com" in current_url:
+            print("✅ Login detected. Saving session...")
+            context.storage_state(path=session_path)
+            logger.info("Session saved to %s", session_path)
+            return True
+
+    print("❌ Timed out waiting for login. Exiting.")
+    raise RuntimeError("LinkedIn login timed out after 3 minutes.")
+
+
+# ── Core automation ───────────────────────────────────────────────────────────
+
+def send_connection_request(page: Page, contact: dict, note_text: str) -> dict:
+    """
+    Navigate to a LinkedIn profile and send a connection request with a note.
+
+    Returns a dict: {'status': str, 'error': str | None}
+    Valid statuses: contacted | failed | profile_not_found | already_connected |
+                    pending_invite | skipped
+    """
+    url = contact["linkedin_url"]
+    name = f"{contact['first_name']} {contact['last_name']}"
+    logger.info("Processing: %s — %s", name, url)
+    print(f"\n🔗 Connecting with {name} ({contact['company']})...")
+
+    try:
+        # Navigate to profile
+        page.goto(url, wait_until="domcontentloaded", timeout=30000)
+        _rand_sleep(2, 4)
+
+        # Check for session expiry during run
+        if _is_login_page(page.url):
+            return {"status": "failed", "error": "Session expired mid-run"}
+
+        # Check for 404 / profile not found
+        page_text = page.inner_text("body")
+        if any(phrase in page_text.lower() for phrase in [
+            "page not found", "this page doesn't exist", "profile not available",
+            "isn't available", "hmm, that page doesn't exist"
+        ]):
+            logger.warning("Profile not found: %s", url)
+            return {"status": "profile_not_found", "error": "Profile not found"}
+
+        # Scroll slightly to trigger profile load
+        page.evaluate(f"window.scrollBy(0, {random.randint(300, 600)})")
+        _rand_sleep(1, 2)
+
+        # ── Find Connect button ─────────────────────────────────────────────
+
+        connect_btn = _find_button_by_text(page, ["Connect"])
+
+        if connect_btn is None:
+            # Try "More" dropdown
+            more_btn = None
+            buttons = page.query_selector_all("button")
+            for btn in buttons:
+                try:
+                    label = (btn.get_attribute("aria-label") or "").lower()
+                    txt   = (btn.inner_text() or "").strip()
+                    if ("more actions" in label or txt == "More") and btn.is_visible():
+                        more_btn = btn
+                        break
+                except Exception:
+                    continue
+
+            if more_btn:
+                logger.debug("Clicking 'More' dropdown")
+                more_btn.click()
+                _rand_sleep(0.5, 1)
+                # Look for Connect inside dropdown menu items
+                menu_items = page.query_selector_all(
+                    "div[role='menu'] li, ul.pvs-entity__sub-components li, "
+                    ".artdeco-dropdown__content li, [data-control-name='connect']"
+                )
+                for item in menu_items:
+                    try:
+                        item_text = (item.inner_text() or "").strip()
+                        if item_text == "Connect" and item.is_visible():
+                            connect_btn = item
+                            break
+                    except Exception:
+                        continue
+
+                # Also try button search again inside the now-open dropdown
+                if connect_btn is None:
+                    connect_btn = _find_button_by_text(page, ["Connect"])
+
+        # ── Check existing relationship states ──────────────────────────────
+
+        if connect_btn is None:
+            # Check for Pending
+            if _find_element_containing_text(page, "button, span", ["Pending"]):
+                logger.info("Invite already pending: %s", name)
+                print(f"  ℹ️  Invite already pending.")
+                return {"status": "pending_invite", "error": "Invite already sent"}
+
+            # Check for already connected (Message button present)
+            if _find_button_by_text(page, ["Message"]):
+                logger.info("Already connected: %s", name)
+                print(f"  ℹ️  Already connected.")
+                return {"status": "already_connected", "error": "Already connected"}
+
+            logger.warning("Connect button not found for %s", name)
+            return {"status": "skipped", "error": "Connect button not found on profile"}
+
+        # ── Click Connect ───────────────────────────────────────────────────
+
+        _rand_sleep(0.5, 1.5)
+        logger.debug("Clicking Connect button")
+        connect_btn.click()
+        _rand_sleep(1, 2)
+
+        # ── Handle connect modal ────────────────────────────────────────────
+
+        # Click "Add a note" if present
+        add_note_btn = _find_button_by_text(page, ["Add a note"])
+        if add_note_btn is None:
+            # Some modals use different phrasing
+            add_note_btn = _find_element_containing_text(page, "button", ["Add a note", "Add note"])
+
+        if add_note_btn:
+            _rand_sleep(0.3, 0.8)
+            add_note_btn.click()
+            _rand_sleep(0.5, 1)
+        else:
+            logger.warning("'Add a note' button not found — attempting to continue without note")
+
+        # Find the note textarea
+        textarea = page.query_selector("textarea")
+        if textarea is None:
+            # Some modals have the textarea already visible without clicking "Add a note"
+            logger.warning("No textarea found in connect modal for %s", name)
+            # Close any open dialog and bail
+            esc_btn = _find_button_by_text(page, ["Dismiss", "Cancel", "Close"])
+            if esc_btn:
+                esc_btn.click()
+            return {"status": "failed", "error": "Note textarea not found in modal"}
+
+        # Click into textarea and type
+        textarea.click()
+        _rand_sleep(0.3, 0.7)
+        _type_humanlike(page, note_text)
+        _rand_sleep(0.5, 1)
+
+        # ── Send ────────────────────────────────────────────────────────────
+
+        send_btn = _find_button_by_text(page, ["Send", "Send now"])
+        if send_btn is None:
+            logger.error("Send button not found for %s", name)
+            return {"status": "failed", "error": "Send button not found in modal"}
+
+        _rand_sleep(0.3, 0.8)
+        send_btn.click()
+        _rand_sleep(2, 3)
+
+        # ── Check for error after send ──────────────────────────────────────
+
+        error_text = _check_modal_error(page)
+        if error_text:
+            logger.error("Error after sending to %s: %s", name, error_text)
+            return {"status": "failed", "error": f"LinkedIn error: {error_text}"}
+
+        logger.info("✅ Connection request sent to %s", name)
+        print(f"  ✅ Connection request sent!")
+        return {"status": "contacted", "error": None}
+
+    except PWTimeout as e:
+        logger.error("Timeout processing %s: %s", name, e)
+        return {"status": "failed", "error": f"Timeout: {e}"}
+    except Exception as e:
+        logger.exception("Unexpected error processing %s", name)
+        return {"status": "failed", "error": str(e)}
+
+
+# ── Main orchestrator ─────────────────────────────────────────────────────────
+
+def run_outreach(
+    contacts: list[dict],
+    db_path: str,
+    session_path: str,
+    template: str,
+) -> dict:
+    """
+    Run the full outreach session for a list of contacts.
+    Returns summary dict: {attempted, succeeded, failed}
+    """
+    import db as db_module  # local import to avoid circular at module level
+
+    summary = {"attempted": 0, "succeeded": 0, "failed": 0}
+
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(
+            headless=False,
+            args=[
+                "--no-sandbox",
+                "--disable-blink-features=AutomationControlled",
+            ],
+        )
+
+        # Build context — load saved session if available
+        ctx_kwargs = {
+            "viewport": {"width": 1280, "height": 800},
+            "user_agent": USER_AGENT,
+            "locale": "en-US",
+            "timezone_id": "America/New_York",
+        }
+        if Path(session_path).exists():
+            logger.info("Loading saved session from %s", session_path)
+            ctx_kwargs["storage_state"] = session_path
+
+        context = browser.new_context(**ctx_kwargs)
+        page = context.new_page()
+
+        try:
+            login_if_needed(page, context, session_path)
+
+            for i, contact in enumerate(contacts):
+                summary["attempted"] += 1
+
+                note = template.format(
+                    first_name=contact["first_name"],
+                    company=contact["company"],
+                )
+
+                result = send_connection_request(page, contact, note)
+                status    = result["status"]
+                error_msg = result.get("error")
+
+                db_module.update_contact_status(db_path, contact["id"], status, error_msg)
+
+                if status == "contacted":
+                    summary["succeeded"] += 1
+                elif status in ("already_connected", "pending_invite"):
+                    logger.info("Skipping count for status: %s", status)
+                else:
+                    summary["failed"] += 1
+                    if error_msg:
+                        print(f"  ⚠️  {error_msg}")
+
+                # Wait between requests (skip after last)
+                if i < len(contacts) - 1:
+                    wait_secs = random.uniform(90, 180)
+                    _countdown_sleep(wait_secs)
+
+        finally:
+            # Always save session state before closing
+            try:
+                context.storage_state(path=session_path)
+                logger.info("Session saved to %s", session_path)
+            except Exception as e:
+                logger.warning("Could not save session: %s", e)
+            context.close()
+            browser.close()
+
+    return summary
