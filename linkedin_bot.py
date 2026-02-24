@@ -176,33 +176,74 @@ def send_connection_request(page: Page, contact: dict, note_text: str) -> dict:
         _rand_sleep(1, 2)
 
         # ── Find Connect button ─────────────────────────────────────────────
-
-        connect_btn = _find_button_by_text(page, ["Connect"])
+        # Search by aria-label containing the contact's name first. This avoids
+        # false positives from "People you may know" sidebar cards which also
+        # render "Connect" buttons (e.g. aria-label="Connect with Indi McCullough").
+        # LinkedIn renders the profile-level Connect as an <a> tag on some profiles
+        # (aria-label="Invite {Name} to connect") and as a <button> on others
+        # (aria-label="Connect with {Name}"), so we search both.
+        first_lower = contact["first_name"].lower()
+        last_lower  = contact["last_name"].lower()
+        connect_btn = None
+        for el in page.query_selector_all("button, a, [role='button']"):
+            try:
+                label = (el.get_attribute("aria-label") or "").lower()
+                if "connect" in label and (first_lower in label or last_lower in label) \
+                        and el.is_visible():
+                    connect_btn = el
+                    break
+            except Exception:
+                continue
 
         if connect_btn is None:
+            # Check for Pending button directly on the profile before touching the dropdown.
+            # When an invite is already out, LinkedIn shows a "Pending" button in place of
+            # "Connect" (visible directly on the profile, as confirmed in reference image).
+            if page.query_selector("button:has-text('Pending')"):
+                logger.info("Invite already pending: %s", name)
+                print(f"  ℹ️  Invite already pending.")
+                return {"status": "pending_invite", "error": "Invite already sent"}
+
             # Try "More" dropdown
+            # LinkedIn changed the profile "..." button aria-label from
+            # "More actions" → "More".  There is also a nav-level "More" button
+            # with the same label; skip any button that lives inside <nav> or
+            # <header> so we only target the profile-action "..." button.
+            # NOTE: LinkedIn renders multiple "More" buttons not in nav (e.g. the
+            # messaging overlay also has a "More" button). We iterate ALL candidates
+            # and stop at the first one whose dropdown contains "Connect".
             more_btn = None
+            more_candidates = []
             buttons = page.query_selector_all("button")
             for btn in buttons:
                 try:
                     label = (btn.get_attribute("aria-label") or "").lower()
                     txt   = (btn.inner_text() or "").strip()
-                    if ("more actions" in label or txt == "More") and btn.is_visible():
-                        more_btn = btn
-                        break
+                    if not (("more actions" in label or label == "more" or txt == "More")
+                            and btn.is_visible()):
+                        continue
+                    # Skip navigation / header buttons (nav-bar "More")
+                    if btn.evaluate("el => !!(el.closest('nav') || el.closest('header'))"):
+                        continue
+                    more_candidates.append(btn)
                 except Exception:
                     continue
 
-            if more_btn:
-                logger.debug("Clicking 'More' dropdown")
-                more_btn.click()
+            for candidate in more_candidates:
+                logger.debug("Clicking 'More' candidate")
+                try:
+                    candidate.click(timeout=5000)
+                except PWTimeout:
+                    # SVG child element may intercept pointer events — use force click
+                    candidate.click(force=True)
                 _rand_sleep(0.5, 1)
-                # Look for Connect inside dropdown menu items
-                menu_items = page.query_selector_all(
-                    "div[role='menu'] li, ul.pvs-entity__sub-components li, "
-                    ".artdeco-dropdown__content li, [data-control-name='connect']"
-                )
-                for item in menu_items:
+
+                # Look for Connect in the open dropdown.
+                # LinkedIn renders dropdown items as [role='menuitem'] divs, not <li>.
+                # We do a page-wide search for VISIBLE [role='menuitem'] elements with
+                # text "Connect". Sidebar "Connect" buttons use <button> with aria-label,
+                # not role='menuitem', so this is safe from false positives.
+                for item in page.query_selector_all("[role='menuitem']"):
                     try:
                         item_text = (item.inner_text() or "").strip()
                         if item_text == "Connect" and item.is_visible():
@@ -211,11 +252,45 @@ def send_connection_request(page: Page, contact: dict, note_text: str) -> dict:
                     except Exception:
                         continue
 
-                # Also try button search again inside the now-open dropdown
                 if connect_btn is None:
-                    connect_btn = _find_button_by_text(page, ["Connect"])
+                    # Legacy fallback: li-based dropdown selectors (older LinkedIn UI)
+                    for item in page.query_selector_all(
+                        "div[role='menu'] li, .artdeco-dropdown__content li, "
+                        "[data-control-name='connect']"
+                    ):
+                        try:
+                            item_text = (item.inner_text() or "").strip()
+                            if item_text == "Connect" and item.is_visible():
+                                # Click handler lives on the inner menuitem, not the <li>
+                                inner = item.query_selector(
+                                    "[role='menuitem'], [role='button'], div.artdeco-dropdown__item"
+                                )
+                                connect_btn = inner if (inner and inner.is_visible()) else item
+                                break
+                        except Exception:
+                            continue
+
+                if connect_btn is not None:
+                    more_btn = candidate
+                    break  # Found Connect in this dropdown — stop trying candidates
+
+                # This dropdown didn't have Connect — close and try next candidate
+                try:
+                    page.keyboard.press("Escape")
+                    _rand_sleep(0.3, 0.5)
+                except Exception:
+                    pass
 
         # ── Check existing relationship states ──────────────────────────────
+        # If we opened the More dropdown but didn't find Connect, close it first
+        # so it doesn't overlay profile buttons (Message, Pending) and cause
+        # is_visible() to return False on them.
+        if connect_btn is None and more_btn is not None:
+            try:
+                page.keyboard.press("Escape")
+                _rand_sleep(0.3, 0.6)
+            except Exception:
+                pass
 
         if connect_btn is None:
             # Check for Pending
@@ -224,8 +299,23 @@ def send_connection_request(page: Page, contact: dict, note_text: str) -> dict:
                 print(f"  ℹ️  Invite already pending.")
                 return {"status": "pending_invite", "error": "Invite already sent"}
 
-            # Check for already connected (Message button present)
-            if _find_button_by_text(page, ["Message"]):
+            # Check for already connected.
+            # In new LinkedIn the "Message" CTA is an <a> tag, not a <button>.
+            # A reliable indicator of 1st-degree connection is the per-profile
+            # notification bell: aria-label="Manage notifications about <Name>".
+            already_connected = _find_button_by_text(page, ["Message"])
+            if not already_connected:
+                for btn in page.query_selector_all("button"):
+                    try:
+                        lbl = (btn.get_attribute("aria-label") or "").lower()
+                        if "notification" in lbl and (
+                            first_lower in lbl or last_lower in lbl
+                        ) and btn.is_visible():
+                            already_connected = True
+                            break
+                    except Exception:
+                        continue
+            if already_connected:
                 logger.info("Already connected: %s", name)
                 print(f"  ℹ️  Already connected.")
                 return {"status": "already_connected", "error": "Already connected"}
@@ -237,28 +327,60 @@ def send_connection_request(page: Page, contact: dict, note_text: str) -> dict:
 
         _rand_sleep(0.5, 1.5)
         logger.debug("Clicking Connect button")
-        connect_btn.click()
-        _rand_sleep(1, 2)
+        try:
+            connect_btn.click(timeout=5000)
+        except PWTimeout:
+            # Shadow DOM overlay (interop-outlet) may intercept pointer events.
+            # dispatch_event triggers the DOM click handler directly, bypassing
+            # Playwright's pointer-event actionability check.
+            connect_btn.dispatch_event("click")
+
+        # Wait for the "Add a note" modal — accept either the dialog container
+        # or the action buttons so we don't time out if only the dialog root
+        # renders first.
+        try:
+            page.wait_for_selector(
+                "button:has-text('Add a note'), button:has-text('Send without a note'), "
+                "[role='dialog']",
+                timeout=10000,
+            )
+            _rand_sleep(0.5, 1)
+        except PWTimeout:
+            logger.debug("Connect modal did not appear after clicking Connect")
+            _rand_sleep(1, 2)
 
         # ── Handle connect modal ────────────────────────────────────────────
 
-        # Click "Add a note" if present
-        add_note_btn = _find_button_by_text(page, ["Add a note"])
+        # Click "Add a note" — try multiple selectors in order of specificity.
+        # The modal may render the button inside a dialog element.
+        add_note_btn = page.query_selector("button:has-text('Add a note')")
         if add_note_btn is None:
-            # Some modals use different phrasing
-            add_note_btn = _find_element_containing_text(page, "button", ["Add a note", "Add note"])
+            # First button inside the dialog is always "Add a note"
+            add_note_btn = page.query_selector("[role='dialog'] button")
+        if add_note_btn is None:
+            add_note_btn = _find_button_by_text(page, ["Add a note"])
+        if add_note_btn is None:
+            add_note_btn = _find_element_containing_text(
+                page, "button, [role='button']", ["Add a note", "Add note"]
+            )
 
         if add_note_btn:
             _rand_sleep(0.3, 0.8)
             add_note_btn.click()
-            _rand_sleep(0.5, 1)
+            # Wait for the textarea that appears after clicking "Add a note"
+            try:
+                page.wait_for_selector("textarea", timeout=5000)
+            except PWTimeout:
+                logger.debug("Textarea did not appear after clicking 'Add a note'")
+            _rand_sleep(0.3, 0.7)
         else:
             logger.warning("'Add a note' button not found — attempting to continue without note")
 
-        # Find the note textarea
-        textarea = page.query_selector("textarea")
+        # Find the note textarea — prefer one scoped inside the dialog
+        textarea = page.query_selector("div[role='dialog'] textarea")
         if textarea is None:
-            # Some modals have the textarea already visible without clicking "Add a note"
+            textarea = page.query_selector("textarea")
+        if textarea is None:
             logger.warning("No textarea found in connect modal for %s", name)
             # Close any open dialog and bail
             esc_btn = _find_button_by_text(page, ["Dismiss", "Cancel", "Close"])
@@ -274,13 +396,30 @@ def send_connection_request(page: Page, contact: dict, note_text: str) -> dict:
 
         # ── Send ────────────────────────────────────────────────────────────
 
-        send_btn = _find_button_by_text(page, ["Send", "Send now"])
+        # Prefer dialog-scoped Send button to avoid false match with messaging "Send"
+        send_btn = None
+        dialog = page.query_selector("[role='dialog']")
+        if dialog:
+            for btn in dialog.query_selector_all("button"):
+                try:
+                    if (btn.inner_text() or "").strip() in ("Send", "Send now") and btn.is_visible():
+                        send_btn = btn
+                        break
+                except Exception:
+                    continue
+        if send_btn is None:
+            send_btn = _find_button_by_text(page, ["Send", "Send now"])
+
         if send_btn is None:
             logger.error("Send button not found for %s", name)
             return {"status": "failed", "error": "Send button not found in modal"}
 
         _rand_sleep(0.3, 0.8)
-        send_btn.click()
+        try:
+            send_btn.click(timeout=5000)
+        except PWTimeout:
+            # interop-outlet shadow DOM may intercept — dispatch DOM click directly
+            send_btn.dispatch_event("click")
         _rand_sleep(2, 3)
 
         # ── Check for error after send ──────────────────────────────────────
