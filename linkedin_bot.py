@@ -232,10 +232,27 @@ def send_connection_request(page: Page, contact: dict, note_text: str) -> dict:
             for candidate in more_candidates:
                 logger.debug("Clicking 'More' candidate")
                 try:
-                    candidate.click(timeout=5000)
-                except PWTimeout:
-                    # SVG child element may intercept pointer events — use force click
-                    candidate.click(force=True)
+                    try:
+                        candidate.scroll_into_view_if_needed(timeout=3000)
+                    except Exception:
+                        pass
+                    try:
+                        candidate.click(timeout=5000)
+                    except PWTimeout:
+                        # interop-outlet shadow DOM intercepts pointer events on the
+                        # "..." button — dispatch_event fires the DOM handler directly,
+                        # bypassing Playwright's pointer-event actionability check.
+                        candidate.dispatch_event("click")
+                except Exception as click_err:
+                    # This candidate isn't clickable (wrong element, detached, etc.)
+                    # Close any partially-opened menu and try the next candidate.
+                    logger.debug("Could not click 'More' candidate: %s", click_err)
+                    try:
+                        page.keyboard.press("Escape")
+                        _rand_sleep(0.3, 0.5)
+                    except Exception:
+                        pass
+                    continue
                 _rand_sleep(0.5, 1)
 
                 # Look for Connect in the open dropdown.
