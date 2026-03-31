@@ -228,3 +228,120 @@ Using this tool may result in:
 - Legal action in extreme cases
 
 **Use responsibly. This project is for educational and personal research purposes only.**
+
+---
+
+## 🗂️ Connections Scraper (New Feature)
+
+Build a local database of all your 1st-degree LinkedIn connections, including their public profile data.
+
+### What It Collects
+
+**List mode (fast):** Name, headline, company, profile URL, connected date
+**Profile mode (slow):** Adds location, about, current title, experience, education, skills
+
+---
+
+### Usage
+
+#### Step 1: Scrape your connections list
+
+```bash
+python3 scrape_connections.py
+```
+
+Scrolls through your full connections list and saves everyone to the database. Fast — a few minutes for 500+ connections.
+
+```bash
+# Limit to first 200 connections
+python3 scrape_connections.py --limit 200
+```
+
+#### Step 2: Deep-scrape individual profiles (optional)
+
+```bash
+python3 scrape_connections.py --mode profiles
+```
+
+Visits each connection's profile page to enrich with location, about, experience, education, and skills. Slower — uses 8–18s delays between profiles to avoid rate limiting.
+
+```bash
+# Tighter rate limits (more cautious)
+python3 scrape_connections.py --mode profiles --delay-min 20 --delay-max 35
+```
+
+#### Query your connections database
+
+```bash
+# Search by name, company, headline, skills, location
+python3 scrape_connections.py --search "machine learning"
+python3 scrape_connections.py --search "Toronto"
+python3 scrape_connections.py --search "product manager"
+
+# Summary stats
+python3 scrape_connections.py --stats
+
+# List all connections
+python3 scrape_connections.py --list-all
+```
+
+---
+
+### All Options
+
+```bash
+python3 scrape_connections.py [OPTIONS]
+
+  --db PATH         SQLite database path (default: data/contacts.db)
+  --session PATH    Browser session file (default: data/session.json)
+  --mode            'list' (default) or 'profiles'
+  --limit N         Max connections to scrape. 0 = no limit (default: 0)
+  --delay-min N     Min seconds between profile visits (default: 8)
+  --delay-max N     Max seconds between profile visits (default: 18)
+  --search QUERY    Search stored connections and print results
+  --stats           Show database summary and exit
+  --list-all        Print all stored connections and exit
+  --headless        Run browser headless (not recommended for first login)
+```
+
+---
+
+### Database Schema
+
+Connections are stored in the `connections` table alongside your outreach `contacts`. They share the same SQLite database (`data/contacts.db`).
+
+| Column | Description |
+|---|---|
+| `linkedin_url` | Unique profile URL (normalised, no query params) |
+| `first_name` / `last_name` / `full_name` | Parsed from profile card |
+| `headline` | Job title / headline from list |
+| `company` | Extracted from headline or profile card |
+| `location` | City/region (profile scrape only) |
+| `about` | About section text (profile scrape only) |
+| `current_title` | Most recent job title (profile scrape only) |
+| `experience_summary` | Top experience entries (profile scrape only) |
+| `education_summary` | Education section (profile scrape only) |
+| `skills` | Comma-separated skills (profile scrape only) |
+| `connected_date` | "Connected X months ago" text |
+| `profile_scraped` | 0 = list only, 1 = fully enriched |
+| `scraped_at` | When the list entry was last updated |
+| `profile_scraped_at` | When the profile was last deep-scraped |
+
+---
+
+### Running Tests
+
+```bash
+python3 -m pytest tests/test_connections.py -v
+```
+
+52 tests covering: DB schema, upsert/update logic, search, counts, URL normalisation, name parsing, card parsing (mocked DOM), and regression tests on existing outreach functions.
+
+---
+
+### ⚠️ Rate Limiting Notes
+
+- **List scraping:** Scroll-based, low risk. Typically fine without extra delays.
+- **Profile scraping:** Visit individual pages — use conservative delays (default 8–18s). LinkedIn monitors profile view velocity.
+- Both modes reuse the existing `data/session.json` — no second login required.
+
