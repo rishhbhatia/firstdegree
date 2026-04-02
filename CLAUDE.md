@@ -152,6 +152,7 @@ Open `http://localhost:5000` in your browser.
 - `/template` — Current message template with character count
 - `/api/stats` — JSON endpoint (status counts + last 7 days)
 
+
 ## Common tasks for Claude
 
 **Swap in a new contact list:** delete the DB, re-init, re-import CSV, done.
