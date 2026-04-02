@@ -10,6 +10,8 @@ Subcommands:
     reset-failed    Reset all failed contacts to pending
 """
 
+from __future__ import annotations
+
 import argparse
 import sys
 from pathlib import Path

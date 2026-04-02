@@ -2,10 +2,13 @@
 db.py — SQLite database layer for LinkedIn Outreach Automation.
 """
 
+from __future__ import annotations
+
 import logging
 import sqlite3
 from datetime import date, datetime, timedelta
 from pathlib import Path
+from typing import Optional
 
 logger = logging.getLogger(__name__)
 
@@ -121,7 +124,7 @@ def update_contact_status(
     db_path: str,
     contact_id: int,
     status: str,
-    error_msg: str | None = None,
+    error_msg: Optional[str] = None,
 ) -> None:
     """Update a contact's status. Sets contacted_at when status is 'contacted'."""
     if status not in VALID_STATUSES:

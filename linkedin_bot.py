@@ -4,6 +4,8 @@ linkedin_bot.py — Browser automation for LinkedIn connection requests.
 Uses Playwright (sync API) with headed Chromium.
 """
 
+from __future__ import annotations
+
 import logging
 import random
 import time
@@ -125,11 +127,32 @@ def login_if_needed(page: Page, context: BrowserContext, session_path: str) -> b
     print("=" * 60 + "\n")
 
     deadline = time.time() + 180  # 3 minutes
+    last_status_print = time.time()
     while time.time() < deadline:
         time.sleep(2)
         current_url = page.url
-        if not _is_login_page(current_url) and "linkedin.com" in current_url:
-            print("✅ Login detected. Saving session...")
+
+        # Print a status line every 10 seconds so the user knows the bot is alive
+        if time.time() - last_status_print >= 10:
+            remaining = int(deadline - time.time())
+            print(f"  ⏳ Waiting for login... ({remaining}s remaining) Current URL: {current_url}", flush=True)
+            last_status_print = time.time()
+
+        # Primary check: URL is no longer a login page
+        url_ok = not _is_login_page(current_url) and "linkedin.com" in current_url
+        # Fallback: even on a checkpoint URL, if the logged-in nav is present
+        # (e.g. LinkedIn's post-login /checkpoint/post-login/... page) treat as logged in
+        nav_ok = False
+        if not url_ok and "linkedin.com" in current_url:
+            try:
+                nav_ok = page.evaluate(
+                    "() => !!document.querySelector('[data-control-name=\"actor_menu\"], "
+                    ".global-nav__me, [aria-label=\"Me\"]')"
+                )
+            except Exception:
+                pass
+        if url_ok or nav_ok:
+            print(f"✅ Login detected ({current_url}). Saving session...")
             context.storage_state(path=session_path)
             logger.info("Session saved to %s", session_path)
             return True

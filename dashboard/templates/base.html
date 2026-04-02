@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>{% block title %}LinkedIn Outreach{% endblock %}</title>
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+<div class="layout">
+  <aside class="sidebar">
+    <div class="sidebar-brand">
+      <h1>LinkedIn Outreach</h1>
+      <p>Campaign Dashboard</p>
+    </div>
+    <ul class="nav">
+      <li><a href="/" class="{{ 'active' if active_page == 'dashboard' }}">Overview</a></li>
+      <li><a href="/contacts" class="{{ 'active' if active_page == 'contacts' }}">Contacts</a></li>
+      <li><a href="/template" class="{{ 'active' if active_page == 'template' }}">Template</a></li>
+    </ul>
+    <div class="sidebar-footer">
+      <a href="/api/stats">API Stats (JSON)</a>
+    </div>
+  </aside>
+
+  <div class="main">
+    <div class="topbar">
+      <h2>{% block heading %}{% endblock %}</h2>
+      <div class="topbar-actions">
+        <a class="btn-refresh" href="{{ request.path }}{% if request.query_string %}?{{ request.query_string.decode() }}{% endif %}">Refresh</a>
+      </div>
+    </div>
+    <div class="content">
+      {% block content %}{% endblock %}
+    </div>
+  </div>
+</div>
+</body>
+</html>

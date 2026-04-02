@@ -23,11 +23,14 @@ Usage
   python3 scrape_connections.py --stats
 """
 
+from __future__ import annotations
+
 import argparse
 import logging
 import sys
 from datetime import date
 from pathlib import Path
+from typing import List
 
 import db
 import connections_scraper  # noqa: E402
@@ -63,7 +66,7 @@ def setup_logging(log_dir: Path) -> None:
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
-def _print_table(rows: list[dict], cols: list[str], max_col_width: int = 40) -> None:
+def _print_table(rows: List[dict], cols: List[str], max_col_width: int = 40) -> None:
     """Print a list of dicts as a simple ASCII table."""
     if not rows:
         print("  (no results)")

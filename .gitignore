@@ -13,3 +13,4 @@ __pycache__/
 # Keep placeholder files
 !data/.gitkeep
 !logs/.gitkeep
+.gstack/

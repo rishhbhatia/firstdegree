@@ -22,13 +22,15 @@ Anti-detection
   - Never visits the same profile twice (tracks in DB)
 """
 
+from __future__ import annotations
+
 import logging
 import random
 import re
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Optional, TYPE_CHECKING
+from typing import Optional, Tuple, TYPE_CHECKING
 
 # Playwright is only needed at runtime (browser sessions).
 # Importing lazily allows tests that mock these objects to run without
@@ -113,7 +115,7 @@ def _normalise_linkedin_url(url: str) -> str:
     return url
 
 
-def _split_name(full_name: str) -> tuple[str, str]:
+def _split_name(full_name: str) -> Tuple[str, str]:
     """Split 'First Last' into (first, last). Handles middle names."""
     parts = full_name.strip().split()
     if not parts:
@@ -157,144 +159,85 @@ def _ensure_logged_in(page: Page, context: BrowserContext, session_path: str) ->
 def _extract_connections_from_page(page: Page) -> list[ConnectionData]:
     """
     Extract all visible connection cards from the connections list page.
-    Returns a list of ConnectionData with basic fields populated.
-    Uses multiple fallback selectors — LinkedIn's DOM structure changes often.
+
+    LinkedIn's current DOM (2024+) uses obfuscated class names and renders
+    each connection as a pair of <a href="/in/..."> tags:
+      1. Avatar link  — href present, inner text empty (or just whitespace)
+      2. Name+headline link — href same, inner text = "Name\\nHeadline"
+
+    We target the name+headline links (non-empty text) and parse them directly.
+    This approach is resilient to class-name obfuscation.
     """
     connections: list[ConnectionData] = []
 
-    # LinkedIn renders connections as <li> cards.  The class names change
-    # but we can reliably identify them by the presence of a profile link
-    # (href contains "/in/") inside a list item that also has a name text node.
-    card_selectors = [
-        "li.mn-connection-card",
-        "li[class*='connection-card']",
-        "li[class*='reusable-search__result-container']",
-    ]
+    # Use JS to collect all /in/ links that have non-empty text in one pass.
+    # Returns a list of {url, text} objects.
+    raw = page.evaluate("""
+        () => {
+            const results = [];
+            const seen = new Set();
+            document.querySelectorAll('a[href*="/in/"]').forEach(a => {
+                const href = a.href.split('?')[0].replace(/\\/$/, '');
+                if (!href || seen.has(href)) return;
+                const text = (a.innerText || '').trim();
+                if (!text) return;          // skip avatar-only links
+                // Skip "Connect", "Follow", "Message" etc.
+                if (text.split('\\n').length < 1) return;
+                seen.add(href);
+                results.push({ url: href, text: text });
+            });
+            return results;
+        }
+    """)
 
-    cards = []
-    for sel in card_selectors:
-        cards = page.query_selector_all(sel)
-        if cards:
-            logger.debug("Found %d cards with selector: %s", len(cards), sel)
-            break
+    if not raw:
+        logger.debug("No /in/ links with text found on page")
+        return connections
 
-    if not cards:
-        # Generic fallback: find all <li> elements containing a "/in/" link
-        all_li = page.query_selector_all("li")
-        cards = [
-            li for li in all_li
-            if li.query_selector("a[href*='/in/']") is not None
-        ]
-        logger.debug("Generic fallback found %d candidate <li> elements", len(cards))
+    logger.debug("Found %d name+headline links", len(raw))
 
-    for card in cards:
+    for item in raw:
         try:
-            data = _parse_connection_card(card)
+            data = _parse_connection_link(item["url"], item["text"])
             if data:
                 connections.append(data)
         except Exception as e:
-            logger.debug("Failed to parse card: %s", e)
-            continue
+            logger.debug("Failed to parse link %s: %s", item.get("url"), e)
 
     return connections
 
 
-def _parse_connection_card(card) -> Optional[ConnectionData]:
-    """Parse a single connection card element into a ConnectionData."""
-    # ── Profile URL ─────────────────────────────────────────────────────────
-    url = ""
-    link_el = card.query_selector("a[href*='/in/']")
-    if link_el:
-        href = _safe_attr(link_el, "href")
-        url = _normalise_linkedin_url(href)
+def _parse_connection_link(url: str, text: str) -> Optional[ConnectionData]:
+    """
+    Parse a connection from a profile URL and the link's inner text.
 
+    LinkedIn's name+headline link inner text is structured as:
+        "First Last\\nHeadline line 1\\nHeadline line 2..."
+    """
+    url = _normalise_linkedin_url(url)
     if not url or "/in/" not in url:
-        return None  # Not a valid profile card
+        return None
 
-    # ── Full name ────────────────────────────────────────────────────────────
-    full_name = ""
-    # Try name-specific selectors first
-    name_selectors = [
-        ".mn-connection-card__name",
-        "[class*='connection-card__name']",
-        "span.t-16",
-        "span[class*='entity-result__title-text']",
-        "[class*='actor-name']",
-    ]
-    for sel in name_selectors:
-        el = card.query_selector(sel)
-        if el:
-            full_name = _safe_text(el)
-            if full_name:
-                break
+    lines = [l.strip() for l in text.splitlines() if l.strip()]
+    if not lines:
+        return None
 
-    # Fallback: use aria-label from the profile link
-    if not full_name and link_el:
-        label = _safe_attr(link_el, "aria-label")
-        if label:
-            full_name = label.replace("View", "").replace("'s profile", "").strip()
+    full_name = lines[0]
+    # Skip links that look like navigation items rather than person names
+    skip_words = {"message", "connect", "follow", "withdraw", "pending", "load more"}
+    if full_name.lower() in skip_words:
+        return None
 
-    # Last resort: text of the link itself
-    if not full_name and link_el:
-        full_name = _safe_text(link_el)
-
-    full_name = full_name.strip()
+    headline = " ".join(lines[1:]) if len(lines) > 1 else ""
     first_name, last_name = _split_name(full_name)
 
-    # ── Headline ─────────────────────────────────────────────────────────────
-    headline = ""
-    headline_selectors = [
-        ".mn-connection-card__occupation",
-        "[class*='connection-card__occupation']",
-        "p.t-14",
-        "[class*='entity-result__primary-subtitle']",
-        "[class*='subline-level-1']",
-    ]
-    for sel in headline_selectors:
-        el = card.query_selector(sel)
-        if el:
-            headline = _safe_text(el)
-            if headline:
-                break
-
-    # ── Company ──────────────────────────────────────────────────────────────
+    # Extract company from headline heuristically
     company = ""
-    # Often extractable from headline: "Title at Company" or "Title | Company"
     if headline:
-        for pattern in [r"\s+at\s+(.+)$", r"\s*[|•·]\s*(.+)$"]:
+        for pattern in [r"\s+@\s+(.+?)(?:\s*[|•·]|$)", r"\s+at\s+(.+?)(?:\s*[|•·]|$)", r"\s*[|•·]\s*(.+)$"]:
             m = re.search(pattern, headline, re.IGNORECASE)
             if m:
                 company = m.group(1).strip()
-                break
-
-    # Explicit company selectors
-    if not company:
-        company_selectors = [
-            ".mn-connection-card__company",
-            "[class*='connection-card__company']",
-            "[class*='entity-result__secondary-subtitle']",
-            "[class*='subline-level-2']",
-        ]
-        for sel in company_selectors:
-            el = card.query_selector(sel)
-            if el:
-                company = _safe_text(el)
-                if company:
-                    break
-
-    # ── Connected date ────────────────────────────────────────────────────────
-    connected_date = ""
-    date_selectors = [
-        ".mn-connection-card__connected-date",
-        "[class*='connection-card__connected-date']",
-        "time",
-        "[class*='time-badge']",
-    ]
-    for sel in date_selectors:
-        el = card.query_selector(sel)
-        if el:
-            connected_date = _safe_text(el)
-            if connected_date:
                 break
 
     return ConnectionData(
@@ -304,8 +247,56 @@ def _parse_connection_card(card) -> Optional[ConnectionData]:
         full_name=full_name,
         headline=headline,
         company=company,
-        connected_date=connected_date,
     )
+
+
+# Keep old function name as alias so existing tests that mock _parse_connection_card still work
+def _parse_connection_card(card) -> Optional[ConnectionData]:
+    """Legacy card-based parser (kept for test compatibility). No longer used in production."""
+    url = ""
+    link_el = card.query_selector("a[href*='/in/']")
+    if link_el:
+        href = _safe_attr(link_el, "href")
+        url = _normalise_linkedin_url(href)
+    if not url or "/in/" not in url:
+        return None
+    name = _safe_text(link_el) if link_el else ""
+    # Try to get headline from legacy selectors so company extraction still works
+    headline = ""
+    for sel in [".mn-connection-card__occupation", "[class*='connection-card__occupation']",
+                "p.t-14", "[class*='entity-result__primary-subtitle']"]:
+        el = card.query_selector(sel)
+        if el:
+            headline = _safe_text(el)
+            if headline:
+                break
+    combined = (name + "\n" + headline).strip() if headline else name
+    return _parse_connection_link(url, combined) if combined else None
+
+
+def _find_load_more_button(page: Page):
+    """Return the 'Load more' / 'Show more' button element, or None."""
+    # Try multiple strategies to find the load-more button
+    selectors = [
+        "button.scaffold-finite-scroll__load-button",
+        "button[aria-label*='Load more']",
+        "button[aria-label*='Show more']",
+    ]
+    for sel in selectors:
+        btn = page.query_selector(sel)
+        if btn:
+            return btn
+
+    # Generic fallback: any visible button whose text matches
+    buttons = page.query_selector_all("button")
+    for btn in buttons:
+        try:
+            txt = (btn.inner_text() or "").strip().lower()
+            if txt in ("load more", "show more", "see more"):
+                return btn
+        except Exception:
+            continue
+    return None
 
 
 def scrape_connections_list(
@@ -314,12 +305,16 @@ def scrape_connections_list(
     scroll_pause: float = 2.5,
 ) -> list[ConnectionData]:
     """
-    Navigate to the LinkedIn connections page and scroll through all connections.
+    Navigate to the LinkedIn connections page and collect all connections.
+
+    LinkedIn currently uses a 'Load more' button rather than infinite scroll.
+    We click it repeatedly until it disappears, collecting connections after
+    each click.
 
     Args:
         page:          Active Playwright page.
         limit:         Max connections to collect. 0 = no limit.
-        scroll_pause:  Base seconds to wait after each scroll (±20% randomised).
+        scroll_pause:  Base seconds to wait after each load-more click.
 
     Returns:
         List of ConnectionData with basic fields populated.
@@ -333,50 +328,63 @@ def scrape_connections_list(
 
     seen_urls: set[str] = set()
     all_connections: list[ConnectionData] = []
-    no_new_count = 0
-    MAX_NO_NEW = 4  # consecutive scrolls with no new content → stop
 
-    print("  Scrolling connections list...", flush=True)
+    print("  Loading connections...", flush=True)
+
+    no_progress_count = 0
+    MAX_NO_PROGRESS = 3
 
     while True:
+        # Collect whatever is currently visible
         batch = _extract_connections_from_page(page)
         new_this_batch = 0
-
         for conn in batch:
             if conn.linkedin_url not in seen_urls:
                 seen_urls.add(conn.linkedin_url)
                 all_connections.append(conn)
                 new_this_batch += 1
 
-        logger.debug("Batch: %d total cards, %d new. Running total: %d",
+        logger.debug("Batch: %d visible, %d new. Total: %d",
                      len(batch), new_this_batch, len(all_connections))
         print(f"  📋 {len(all_connections)} connections collected...", flush=True)
-
-        if new_this_batch == 0:
-            no_new_count += 1
-            if no_new_count >= MAX_NO_NEW:
-                logger.info("No new connections after %d scrolls. Stopping.", MAX_NO_NEW)
-                break
-        else:
-            no_new_count = 0
 
         if limit and len(all_connections) >= limit:
             logger.info("Reached limit of %d connections.", limit)
             break
 
-        # Scroll to bottom to trigger lazy load
-        prev_height = page.evaluate("document.body.scrollHeight")
+        # Scroll to bottom first (helps trigger button visibility)
         page.evaluate("window.scrollTo(0, document.body.scrollHeight)")
+        _rand_sleep(0.5, 1.0)
+
+        # Look for 'Load more' button
+        load_btn = _find_load_more_button(page)
+        if load_btn is None:
+            logger.info("No 'Load more' button found — reached end of list.")
+            break
+
+        try:
+            load_btn.scroll_into_view_if_needed()
+            _rand_sleep(0.3, 0.7)
+            load_btn.click()
+            logger.debug("Clicked 'Load more'")
+        except Exception as e:
+            logger.warning("Could not click 'Load more': %s", e)
+            no_progress_count += 1
+            if no_progress_count >= MAX_NO_PROGRESS:
+                break
+            continue
+
+        # Wait for new content to render
         pause = scroll_pause * random.uniform(0.8, 1.3)
         time.sleep(pause)
-        new_height = page.evaluate("document.body.scrollHeight")
 
-        if new_height == prev_height:
-            # Page didn't grow — maybe we're at the end
-            no_new_count += 1
-            if no_new_count >= MAX_NO_NEW:
-                logger.info("Page height stable after %d scrolls. End of list.", MAX_NO_NEW)
+        if new_this_batch == 0:
+            no_progress_count += 1
+            if no_progress_count >= MAX_NO_PROGRESS:
+                logger.info("No new connections after %d clicks. Stopping.", no_progress_count)
                 break
+        else:
+            no_progress_count = 0
 
     return all_connections[:limit] if limit else all_connections
 

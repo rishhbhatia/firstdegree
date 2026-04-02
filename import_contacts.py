@@ -24,6 +24,8 @@ REQUIRED_COLUMNS = {"first_name", "last_name", "company", "linkedin_url"}
 def normalize_linkedin_url(url: str) -> str:
     """Normalize a LinkedIn URL: lowercase scheme+host, strip trailing slash."""
     url = url.strip()
+    if not url.startswith(("http://", "https://")):
+        url = "https://" + url
     parsed = urlparse(url)
     # Rebuild with lowercase scheme and host, preserve path casing
     normalized = parsed._replace(
@@ -67,12 +69,13 @@ def import_csv(csv_path: str, db_path: str) -> dict:
                 company      = row.get("company", "").strip()
                 linkedin_url = row.get("linkedin_url", "").strip()
 
-                if not all([first_name, last_name, company, linkedin_url]):
+                if not all([first_name, company, linkedin_url]):
                     logger.warning("Line %d: skipping row with missing fields: %s", line_num, row)
                     counts["invalid"] += 1
                     continue
 
-                # Basic URL validation
+                # Normalize first (adds https:// if missing), then validate
+                linkedin_url = normalize_linkedin_url(linkedin_url)
                 parsed = urlparse(linkedin_url)
                 if parsed.scheme not in ("http", "https") or "linkedin.com" not in parsed.netloc:
                     logger.warning(
@@ -80,8 +83,6 @@ def import_csv(csv_path: str, db_path: str) -> dict:
                     )
                     counts["invalid"] += 1
                     continue
-
-                linkedin_url = normalize_linkedin_url(linkedin_url)
 
                 result = db.insert_contact(db_path, first_name, last_name, company, linkedin_url)
                 if result == "inserted":

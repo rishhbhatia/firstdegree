@@ -1,0 +1,70 @@
+{% extends "base.html" %}
+{% set active_page = "contacts" %}
+
+{% block title %}Contacts — LinkedIn Outreach{% endblock %}
+{% block heading %}Contacts{% endblock %}
+
+{% block content %}
+
+<!-- Filter bar -->
+<div class="filter-bar">
+  <a class="filter-btn {{ 'active' if not status_filter }}" href="/contacts">All</a>
+  {% for s in valid_statuses %}
+  <a class="filter-btn {{ 'active' if status_filter == s }}" href="/contacts?status={{ s }}">{{ s }}</a>
+  {% endfor %}
+</div>
+
+<div class="section">
+  <div class="section-header">
+    <h3>
+      {% if status_filter %}{{ status_filter }}{% else %}All Contacts{% endif %}
+    </h3>
+    <span class="count-badge">{{ total }} contacts</span>
+  </div>
+
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>#</th>
+          <th>Name</th>
+          <th>Company</th>
+          <th>Status</th>
+          <th>Contacted At</th>
+          <th>Profile</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% if contacts %}
+          {% for c in contacts %}
+          <tr>
+            <td style="color: var(--text-muted)">{{ c.id }}</td>
+            <td>{{ c.first_name }} {{ c.last_name }}</td>
+            <td>{{ c.company }}</td>
+            <td><span class="badge badge-{{ c.status }}">{{ c.status }}</span></td>
+            <td>{{ c.contacted_at[:16] if c.contacted_at else "—" }}</td>
+            <td class="url-cell"><a href="{{ c.linkedin_url }}" target="_blank" rel="noopener">{{ c.linkedin_url }}</a></td>
+          </tr>
+          {% endfor %}
+        {% else %}
+          <tr class="empty-row"><td colspan="6">No contacts found.</td></tr>
+        {% endif %}
+      </tbody>
+    </table>
+  </div>
+
+  <!-- Pagination -->
+  {% if total_pages > 1 %}
+  <div class="pagination">
+    {% if page > 1 %}
+    <a href="/contacts?{% if status_filter %}status={{ status_filter }}&{% endif %}page={{ page - 1 }}">← Prev</a>
+    {% endif %}
+    <span>Page {{ page }} of {{ total_pages }}</span>
+    {% if page < total_pages %}
+    <a href="/contacts?{% if status_filter %}status={{ status_filter }}&{% endif %}page={{ page + 1 }}">Next →</a>
+    {% endif %}
+  </div>
+  {% endif %}
+</div>
+
+{% endblock %}

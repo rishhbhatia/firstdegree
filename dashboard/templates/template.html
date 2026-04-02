@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% set active_page = "template" %}
+
+{% block title %}Message Template — LinkedIn Outreach{% endblock %}
+{% block heading %}Message Template{% endblock %}
+
+{% block content %}
+
+<div class="section">
+  <div class="section-header">
+    <h3>Current Template</h3>
+    {% if content %}
+    <span class="count-badge">{{ content | length }} chars</span>
+    {% endif %}
+  </div>
+
+  <div class="template-block">
+    {% if content %}
+      <pre>{{ content }}</pre>
+      <div class="char-count">
+        {{ content | length }} / 300 characters
+        {% if content | length > 270 %}
+          <span style="color: var(--red)">— warning: approaching LinkedIn's 300 char limit</span>
+        {% elif content | length > 250 %}
+          <span style="color: var(--yellow)">— getting close to the limit</span>
+        {% else %}
+          <span style="color: var(--green)">— within limit</span>
+        {% endif %}
+      </div>
+    {% else %}
+      <p style="color: var(--text-muted)">No template found at <code>message_template.txt</code>.</p>
+    {% endif %}
+  </div>
+</div>
+
+<div class="section">
+  <div class="section-header">
+    <h3>Available Placeholders</h3>
+  </div>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr><th>Placeholder</th><th>Replaced with</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><code>{first_name}</code></td><td>Contact's first name</td></tr>
+        <tr><td><code>{company}</code></td><td>Contact's company name</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p style="margin-top: 12px; font-size: 12px; color: var(--text-muted);">
+    Edit <code>message_template.txt</code> in the repo root to change the template. No code changes needed.
+  </p>
+</div>
+
+{% endblock %}

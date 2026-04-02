@@ -1,0 +1,118 @@
+{% extends "base.html" %}
+{% set active_page = "dashboard" %}
+
+{% block title %}Overview — LinkedIn Outreach{% endblock %}
+{% block heading %}Overview{% endblock %}
+
+{% block content %}
+
+<!-- Campaign Summary -->
+<div class="section">
+  <div class="section-header">
+    <h3>Campaign Summary</h3>
+    <span class="count-badge">{{ status_counts.total }} total</span>
+  </div>
+  <div class="stats-grid">
+    <div class="stat-card total">
+      <div class="label">Total</div>
+      <div class="value">{{ status_counts.total }}</div>
+    </div>
+    <div class="stat-card contacted">
+      <div class="label">Contacted</div>
+      <div class="value">{{ status_counts.contacted }}</div>
+    </div>
+    <div class="stat-card pending">
+      <div class="label">Pending</div>
+      <div class="value">{{ status_counts.pending }}</div>
+    </div>
+    <div class="stat-card failed">
+      <div class="label">Failed</div>
+      <div class="value">{{ status_counts.failed }}</div>
+    </div>
+    <div class="stat-card skipped">
+      <div class="label">Skipped</div>
+      <div class="value">{{ status_counts.skipped }}</div>
+    </div>
+    <div class="stat-card already_connected">
+      <div class="label">Already Connected</div>
+      <div class="value">{{ status_counts.already_connected }}</div>
+    </div>
+    <div class="stat-card pending_invite">
+      <div class="label">Invite Pending</div>
+      <div class="value">{{ status_counts.pending_invite }}</div>
+    </div>
+  </div>
+</div>
+
+<!-- Daily Run History -->
+<div class="section">
+  <div class="section-header">
+    <h3>Daily Run History</h3>
+    <span class="count-badge">last 30 runs</span>
+  </div>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Date</th>
+          <th>Attempted</th>
+          <th>Succeeded</th>
+          <th>Failed</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% if daily_logs %}
+          {% for log in daily_logs %}
+          <tr class="{{ 'today' if log.run_date == today }}">
+            <td>
+              {{ log.run_date }}
+              {% if log.run_date == today %}<span class="badge badge-contacted" style="margin-left:6px">today</span>{% endif %}
+            </td>
+            <td>{{ log.attempted }}</td>
+            <td>{{ log.succeeded }}</td>
+            <td>{{ log.failed }}</td>
+          </tr>
+          {% endfor %}
+        {% else %}
+          <tr class="empty-row"><td colspan="4">No run history yet.</td></tr>
+        {% endif %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<!-- Recently Contacted -->
+<div class="section">
+  <div class="section-header">
+    <h3>Recently Contacted</h3>
+    <span class="count-badge">last 20</span>
+  </div>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Company</th>
+          <th>Contacted At</th>
+          <th>Profile</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% if recently_contacted %}
+          {% for c in recently_contacted %}
+          <tr>
+            <td>{{ c.first_name }} {{ c.last_name }}</td>
+            <td>{{ c.company }}</td>
+            <td>{{ c.contacted_at[:16] if c.contacted_at else "—" }}</td>
+            <td class="url-cell"><a href="{{ c.linkedin_url }}" target="_blank" rel="noopener">{{ c.linkedin_url }}</a></td>
+          </tr>
+          {% endfor %}
+        {% else %}
+          <tr class="empty-row"><td colspan="4">No contacts have been contacted yet.</td></tr>
+        {% endif %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+{% endblock %}
