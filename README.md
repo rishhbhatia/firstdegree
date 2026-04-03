@@ -189,16 +189,73 @@ These limits are conservative by design. LinkedIn's internal thresholds are not 
 
 ---
 
-## Cron / Scheduling
+## Scheduling
 
-To run automatically on weekdays, add a cron job:
+### macOS (launchd) — recommended
+
+Uses a LaunchAgent so the job runs in your GUI session and can open a headed Chrome window.
 
 ```bash
-# Run at 9 AM Monday–Friday
-0 9 * * 1-5 cd /path/to/linkedin_outreach && python3 run.py >> logs/cron.log 2>&1
+# Install and activate the daily scheduler (runs at 12:00 PM)
+bash scheduler/install.sh
+
+# Check status and recent logs
+bash scheduler/status.sh
+
+# Uninstall / stop the scheduler
+bash scheduler/uninstall.sh
 ```
 
-Note: The browser window will open on the machine running the cron job. This requires a display (not suitable for headless servers without a virtual display like Xvfb).
+Logs are written to `logs/scheduler_stdout.log` and `logs/scheduler_stderr.log`.
+
+---
+
+### Linux (cron)
+
+Open your crontab with `crontab -e` and add the following line, substituting the real paths for your system:
+
+```bash
+0 12 * * * cd /path/to/linkedin-outreach && /path/to/venv/bin/python3 run.py >> logs/scheduler.log 2>&1
+```
+
+To find the correct Python path, activate your virtual environment first and then run `which python3`:
+
+```bash
+source venv/bin/activate
+which python3   # e.g. /home/youruser/linkedin-outreach/venv/bin/python3
+```
+
+Notes:
+- No `chmod +x` is needed — cron executes commands directly, not shell scripts.
+- The browser window will open on the machine running the cron job. This requires an active display session (not suitable for headless servers without a virtual display like Xvfb).
+
+---
+
+### Windows (Task Scheduler)
+
+#### Option A — Batch script (recommended)
+
+Run the provided batch script from a Command Prompt to register the task automatically:
+
+```bat
+scheduler\install_windows.bat
+```
+
+This registers a daily task named "LinkedIn Outreach" that runs `python.exe run.py` at 12:00 PM every day.
+
+#### Option B — GUI walkthrough
+
+1. Open **Task Scheduler** (search "Task Scheduler" in the Start menu).
+2. Click **"Create Basic Task"** in the right-hand Actions panel.
+3. **Name:** `LinkedIn Outreach` — click Next.
+4. **Trigger:** Daily — click Next. Set the start time to **12:00:00 PM** — click Next.
+5. **Action:** Start a program — click Next.
+   - **Program/script:** full path to `python.exe` (e.g. `C:\Users\you\AppData\Local\Programs\Python\Python311\python.exe`)
+   - **Add arguments:** `run.py`
+   - **Start in:** full path to your project folder (e.g. `C:\Users\you\linkedin-outreach`)
+6. Click **Finish**.
+
+Note: The browser window will open on the desktop of the logged-in user. The task must run in an interactive (non-hidden) session for the headed Chrome window to appear.
 
 ---
 
