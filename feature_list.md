@@ -67,7 +67,7 @@ Without a license, a buyer doesn't know what they're allowed to do with it. It a
 
 ## 4. VERSION File
 **Priority:** P0
-**Status:** pending
+**Status:** complete
 
 ### Goal
 A plain `VERSION` file in the repo root (e.g. `1.0.0`). Referenced by the release packager to name the zip and by `run.py` to print on startup.
@@ -76,7 +76,7 @@ A plain `VERSION` file in the repo root (e.g. `1.0.0`). Referenced by the releas
 
 ## 5. Config File Support
 **Priority:** P1
-**Status:** pending
+**Status:** complete
 
 ### Goal
 A `config.yaml` (or `config.ini`) for user settings so buyers don't have to pass CLI flags every time.
@@ -102,7 +102,7 @@ Right now every option is a CLI flag. Power users are fine, but most buyers will
 
 ## 6. First-Run Wizard
 **Priority:** P1
-**Status:** pending
+**Status:** complete
 
 ### Goal
 An interactive `python3 setup_wizard.py` that walks a new user through the full setup end-to-end.
