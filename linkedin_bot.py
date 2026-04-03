@@ -539,6 +539,17 @@ def run_outreach(
                     company=contact["company"],
                 )
 
+                if len(note) > 300:
+                    msg = (
+                        f"Rendered message is {len(note)} chars (limit 300). "
+                        "Shorten your template or company name for this contact."
+                    )
+                    logger.warning(msg)
+                    print(f"  ⚠️  {msg}")
+                    db_module.update_contact_status(db_path, contact["id"], "skipped", msg)
+                    summary["failed"] += 1
+                    continue
+
                 result = send_connection_request(page, contact, note)
                 status    = result["status"]
                 error_msg = result.get("error")

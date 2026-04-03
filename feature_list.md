@@ -210,7 +210,7 @@ This is the #1 support scenario. The user thinks 15 requests failed when only 0 
 
 ## 13. Rendered Message Length Validation (Bug Fix)
 **Priority:** P0
-**Status:** pending
+**Status:** complete
 
 ### Goal
 Validate message length after substituting `{first_name}` and `{company}` per-contact, not just the raw template at load time.
