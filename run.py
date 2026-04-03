@@ -102,6 +102,13 @@ def main():
     setup_logging(BASE_DIR / "logs")
     logger = logging.getLogger("run")
 
+    # Print version on startup
+    try:
+        version = (BASE_DIR / "VERSION").read_text(encoding="utf-8").strip()
+    except FileNotFoundError:
+        version = "unknown"
+    print(f"LinkedIn Outreach v{version}")
+
     logger.info("=" * 60)
     logger.info("LinkedIn Outreach — starting run")
     logger.info("DB: %s | Session: %s | Template: %s", args.db, args.session, args.template)
