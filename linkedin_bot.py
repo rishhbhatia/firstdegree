@@ -543,6 +543,9 @@ def run_outreach(
                 status    = result["status"]
                 error_msg = result.get("error")
 
+                if error_msg == "Session expired mid-run":
+                    raise RuntimeError("Session expired mid-run. Delete data/session.json and re-run to log in again.")
+
                 db_module.update_contact_status(db_path, contact["id"], status, error_msg)
 
                 if status == "contacted":
