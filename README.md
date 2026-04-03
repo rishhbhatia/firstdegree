@@ -1,113 +1,121 @@
 # LinkedIn Outreach Automation
 
-> ⚠️ **Disclaimer:** Automating LinkedIn may violate their [User Agreement](https://www.linkedin.com/legal/user-agreement). This project is provided for **educational purposes only**. Use at your own risk. The author is not responsible for any account restrictions, bans, or other consequences resulting from its use.
+LinkedIn Outreach automates personalized connection requests from a CSV contact list. It runs in a headed Chrome window, respects LinkedIn's rate limits, and tracks every contact in a local SQLite database. Import a spreadsheet of leads, write a message template once, and let it send up to 20 requests per day on a schedule — with full status tracking, a web dashboard, and a one-command setup.
 
 ---
 
-A Python-based system that sends personalized LinkedIn connection requests from a CSV contact list, with rate limiting, session persistence, and a local SQLite tracking database.
+## Requirements
 
-## Features
-
-- 🤖 Automated connection requests with personalized notes
-- 🔐 Browser session persistence (login once, re-use indefinitely)
-- 🛡️ Rate limiting: max 20/day, 100/week
-- ⏱️ Human-like delays (90–180s between requests, randomized typing)
-- 🗄️ SQLite contact tracker with full status history
-- 📋 CLI tracker for managing and reviewing your pipeline
-- 📝 Easy-to-edit message template
+- macOS or Linux
+- Python 3.9+
+- Google Chrome installed
+- ~5 minutes to set up
 
 ---
 
-## Project Structure
-
-```
-linkedin_outreach/
-├── run.py                  # Daily entry point
-├── linkedin_bot.py         # Browser automation (Playwright)
-├── import_contacts.py      # CSV importer
-├── tracker.py              # CLI tracker tool
-├── db.py                   # Database layer
-├── message_template.txt    # Editable connection note template
-├── contacts_sample.csv     # Sample CSV format
-├── requirements.txt
-├── data/
-│   ├── contacts.db         # SQLite database (auto-created)
-│   └── session.json        # Browser session (auto-created on first login)
-└── logs/
-    └── outreach_YYYY-MM-DD.log
-```
-
----
-
-## Setup
-
-### 1. Install dependencies
+## Quick Start
 
 ```bash
-pip install -r requirements.txt
-playwright install chromium
+bash setup.sh
 ```
 
-### 2. Prepare your contacts CSV
+This installs all Python dependencies, sets up Playwright, and initializes the database.
 
-Your CSV must have these exact column names:
-
-```
-first_name,last_name,company,linkedin_url
-Jane,Doe,Acme Corp,https://www.linkedin.com/in/janedoe
-```
-
-### 3. Import your contacts
+### Start a new campaign
 
 ```bash
+# 1. Import contacts from CSV
+# Required columns: first_name, last_name, company, linkedin_url
 python3 import_contacts.py your_contacts.csv
-```
 
-Output:
-```
-✅ Import complete — Imported: 50 | Skipped (duplicate): 3 | Invalid: 0 | Total rows: 53
-```
+# 2. Edit the message template
+# Use {first_name} and {company} as placeholders. Keep under ~270 chars.
+# Edit: message_template.txt
 
-### 4. Edit your message template
+# 3. Preview without sending
+python3 run.py --dry-run
 
-Open `message_template.txt` and customize it. Use `{first_name}` and `{company}` as placeholders:
-
-```
-Hi {first_name}, I came across your profile and was impressed
-by your work at {company}. I'd love to connect!
-```
-
-**LinkedIn limits connection notes to 300 characters.** Keep it short.
-
----
-
-## Usage
-
-### First run (login)
-
-On first run (or when your session expires), a browser window will open. You'll see a prompt:
-
-```
-LinkedIn session expired or not found.
-Please log in manually in the browser window.
-You have 3 minutes. Complete any 2FA or CAPTCHA as needed.
-```
-
-Log in normally. The session is saved automatically. You won't need to log in again until the session expires (typically weeks).
-
-### Daily run
-
-```bash
+# 4. Run
 python3 run.py
 ```
 
-### Dry run (preview without sending)
+---
+
+## Daily Usage
 
 ```bash
-python3 run.py --dry-run
+python3 run.py              # Run up to 18 requests (default)
+python3 run.py --limit 10   # Custom limit
+python3 run.py --dry-run    # Preview only — no requests sent
 ```
 
-### All CLI options
+### First run (login)
+
+On first run, a browser window opens with a 3-minute window to log in manually. Complete any 2FA or CAPTCHA as needed. The session is saved automatically and reused on subsequent runs (typically valid for weeks).
+
+---
+
+## Dashboard
+
+```bash
+python3 dashboard/app.py
+```
+
+Open `http://localhost:5000` in your browser.
+
+Pages:
+- **Overview** — status counts, daily run history, recently contacted
+- **Contacts** — full contact list with status filter and pagination
+- **Template** — current message template with character count
+
+---
+
+## Scheduler (macOS)
+
+Install a launchd job to run the bot automatically every day at noon:
+
+```bash
+bash scheduler/install.sh
+```
+
+```bash
+bash scheduler/status.sh    # Check if the job is loaded and show recent logs
+bash scheduler/uninstall.sh # Remove the scheduled job
+```
+
+The scheduler runs as a LaunchAgent so it can open a headed Chrome window in your GUI session.
+
+See the `scheduler/` directory for Linux/Windows instructions.
+
+---
+
+## Tracker CLI
+
+```bash
+python3 tracker.py status                        # Counts by status
+python3 tracker.py list --status pending         # List contacts by status
+python3 tracker.py list --status contacted
+python3 tracker.py logs                          # Daily run history
+python3 tracker.py logs --limit 7
+python3 tracker.py reset-failed                  # Retry failed contacts
+python3 tracker.py reset --id 42                 # Reset a single contact
+```
+
+### Status values
+
+| Status              | Meaning                                               |
+|---------------------|-------------------------------------------------------|
+| `pending`           | Not yet contacted                                     |
+| `contacted`         | Connection request sent successfully                  |
+| `failed`            | Error occurred during the attempt                     |
+| `profile_not_found` | Profile URL returned 404 or was unavailable           |
+| `skipped`           | Connect button not found (profile may restrict it)    |
+| `already_connected` | You are already connected with this person            |
+| `pending_invite`    | An invite to this person is already pending           |
+
+---
+
+## CLI Reference
 
 ```bash
 python3 run.py [OPTIONS]
@@ -121,173 +129,48 @@ python3 run.py [OPTIONS]
 
 ---
 
-## Tracker CLI
-
-### View status summary
-
-```bash
-python3 tracker.py status
-```
+## CSV Format
 
 ```
-+-------------------+-------+
-| Status            | Count |
-+-------------------+-------+
-| pending           | 42    |
-| contacted         | 18    |
-| failed            | 2     |
-| profile_not_found | 1     |
-| skipped           | 0     |
-| already_connected | 1     |
-| pending_invite    | 0     |
-+-------------------+-------+
-| TOTAL             | 64    |
-+-------------------+-------+
+first_name,last_name,company,linkedin_url
+Jane,Doe,Acme Corp,https://www.linkedin.com/in/janedoe
 ```
 
-### List contacts by status
-
-```bash
-python3 tracker.py list --status contacted
-python3 tracker.py list --status failed --limit 20
-```
-
-Available statuses: `pending`, `contacted`, `failed`, `profile_not_found`, `skipped`, `already_connected`, `pending_invite`
-
-### View run history
-
-```bash
-python3 tracker.py logs
-python3 tracker.py logs --limit 7
-```
-
-### Reset a single contact
-
-```bash
-python3 tracker.py reset --id 42
-```
-
-### Reset all failed contacts back to pending
-
-```bash
-python3 tracker.py reset-failed
-```
+Column names are case-insensitive.
 
 ---
 
 ## Rate Limits
 
-| Limit      | Value            |
-|------------|------------------|
-| Per day    | 20 requests max  |
-| Per week   | 100 requests max |
-| Default batch | 18 per run    |
-| Delay between requests | 90–180 seconds (random) |
-| Typing speed | 50–150ms per character |
+| Limit                    | Value                        |
+|--------------------------|------------------------------|
+| Per day                  | 20 requests max              |
+| Per week                 | 100 requests max             |
+| Default batch            | 18 per run                   |
+| Delay between requests   | 90–180 seconds (randomized)  |
+| Typing speed             | 50–150ms per character       |
 
 These limits are conservative by design. LinkedIn's internal thresholds are not published, but accounts sending large volumes of automated requests risk temporary or permanent restrictions.
 
 ---
 
-## Cron / Scheduling
+## Connections Scraper
 
-To run automatically on weekdays, add a cron job:
+Build a local database of your 1st-degree LinkedIn connections:
 
 ```bash
-# Run at 9 AM Monday–Friday
-0 9 * * 1-5 cd /path/to/linkedin_outreach && python3 run.py >> logs/cron.log 2>&1
+python3 scrape_connections.py                    # Scrape connections list (fast)
+python3 scrape_connections.py --mode profiles    # Deep-scrape individual profiles (slow)
+python3 scrape_connections.py --stats
+python3 scrape_connections.py --search "Toronto"
 ```
-
-Note: The browser window will open on the machine running the cron job. This requires a display (not suitable for headless servers without a virtual display like Xvfb).
-
----
-
-## Contact Statuses
-
-| Status            | Meaning                                              |
-|-------------------|------------------------------------------------------|
-| `pending`         | Not yet contacted                                    |
-| `contacted`       | Connection request sent successfully                 |
-| `failed`          | Error occurred during the attempt                    |
-| `profile_not_found` | LinkedIn profile URL returned 404 or was unavailable |
-| `skipped`         | Connect button not found (profile may restrict it)   |
-| `already_connected` | You're already connected with this person          |
-| `pending_invite`  | An invite to this person is already pending          |
-
----
-
-## ⚠️ LinkedIn Terms of Service
-
-LinkedIn's [User Agreement](https://www.linkedin.com/legal/user-agreement) prohibits:
-- Scraping or automating activity on the platform without permission
-- Sending bulk connection requests via automated means
-
-Using this tool may result in:
-- Temporary account restrictions
-- Permanent account bans
-- Legal action in extreme cases
-
-**Use responsibly. This project is for educational and personal research purposes only.**
-
----
-
-## 🗂️ Connections Scraper (New Feature)
-
-Build a local database of all your 1st-degree LinkedIn connections, including their public profile data.
-
-### What It Collects
 
 **List mode (fast):** Name, headline, company, profile URL, connected date
 **Profile mode (slow):** Adds location, about, current title, experience, education, skills
 
----
+This populates the `connections` table and does not affect outreach contacts.
 
-### Usage
-
-#### Step 1: Scrape your connections list
-
-```bash
-python3 scrape_connections.py
-```
-
-Scrolls through your full connections list and saves everyone to the database. Fast — a few minutes for 500+ connections.
-
-```bash
-# Limit to first 200 connections
-python3 scrape_connections.py --limit 200
-```
-
-#### Step 2: Deep-scrape individual profiles (optional)
-
-```bash
-python3 scrape_connections.py --mode profiles
-```
-
-Visits each connection's profile page to enrich with location, about, experience, education, and skills. Slower — uses 8–18s delays between profiles to avoid rate limiting.
-
-```bash
-# Tighter rate limits (more cautious)
-python3 scrape_connections.py --mode profiles --delay-min 20 --delay-max 35
-```
-
-#### Query your connections database
-
-```bash
-# Search by name, company, headline, skills, location
-python3 scrape_connections.py --search "machine learning"
-python3 scrape_connections.py --search "Toronto"
-python3 scrape_connections.py --search "product manager"
-
-# Summary stats
-python3 scrape_connections.py --stats
-
-# List all connections
-python3 scrape_connections.py --list-all
-```
-
----
-
-### All Options
+### All options
 
 ```bash
 python3 scrape_connections.py [OPTIONS]
@@ -295,7 +178,7 @@ python3 scrape_connections.py [OPTIONS]
   --db PATH         SQLite database path (default: data/contacts.db)
   --session PATH    Browser session file (default: data/session.json)
   --mode            'list' (default) or 'profiles'
-  --limit N         Max connections to scrape. 0 = no limit (default: 0)
+  --limit N         Max connections to scrape (0 = no limit, default: 0)
   --delay-min N     Min seconds between profile visits (default: 8)
   --delay-max N     Max seconds between profile visits (default: 18)
   --search QUERY    Search stored connections and print results
@@ -304,14 +187,10 @@ python3 scrape_connections.py [OPTIONS]
   --headless        Run browser headless (not recommended for first login)
 ```
 
----
-
-### Database Schema
-
-Connections are stored in the `connections` table alongside your outreach `contacts`. They share the same SQLite database (`data/contacts.db`).
+### Connections database schema
 
 | Column | Description |
-|---|---|
+|--------|-------------|
 | `linkedin_url` | Unique profile URL (normalised, no query params) |
 | `first_name` / `last_name` / `full_name` | Parsed from profile card |
 | `headline` | Job title / headline from list |
@@ -327,21 +206,68 @@ Connections are stored in the `connections` table alongside your outreach `conta
 | `scraped_at` | When the list entry was last updated |
 | `profile_scraped_at` | When the profile was last deep-scraped |
 
+### Rate limiting notes
+
+- **List scraping:** Scroll-based, low risk. Typically fine without extra delays.
+- **Profile scraping:** Visits individual pages — use conservative delays (default 8–18s). LinkedIn monitors profile view velocity.
+- Both modes reuse the existing `data/session.json` — no second login required.
+
 ---
 
-### Running Tests
+## Project Structure
+
+```
+linkedin_outreach/
+├── run.py                  # Daily entry point
+├── linkedin_bot.py         # Browser automation (Playwright)
+├── import_contacts.py      # CSV importer
+├── tracker.py              # CLI tracker tool
+├── db.py                   # Database layer
+├── connections_scraper.py  # Connections scraper
+├── scrape_connections.py   # CLI for connections scraper
+├── message_template.txt    # Editable connection note template
+├── contacts_sample.csv     # Sample CSV format
+├── requirements.txt
+├── setup.sh                # One-command setup
+├── scheduler/              # launchd scheduler scripts
+├── dashboard/              # Web dashboard (Flask)
+├── data/
+│   ├── contacts.db         # SQLite database (auto-created)
+│   └── session.json        # Browser session (auto-created on first login)
+└── logs/
+    └── outreach_YYYY-MM-DD.log
+```
+
+---
+
+## Running Tests
 
 ```bash
 python3 -m pytest tests/test_connections.py -v
 ```
 
-52 tests covering: DB schema, upsert/update logic, search, counts, URL normalisation, name parsing, card parsing (mocked DOM), and regression tests on existing outreach functions.
+---
+
+## Troubleshooting
+
+**Session expired — bot opens a new login window every run**
+Delete `data/session.json` and re-run. You will get a fresh 3-minute login window.
+
+**Chrome not found or Playwright browser error**
+Run `playwright install chromium` to download the required browser.
+
+**Message template too long**
+LinkedIn caps connection notes at 300 characters. Keep your template under ~270 characters to leave room for name and company substitutions. The dashboard Template page shows a live character count.
+
+**Database locked error — two instances running**
+Only one instance of the bot can run at a time. Check for a running process (`ps aux | grep run.py`) and terminate it before starting a new run. The session file is shared between the bot and scraper — do not run both simultaneously.
 
 ---
 
-### ⚠️ Rate Limiting Notes
+## Disclaimer
 
-- **List scraping:** Scroll-based, low risk. Typically fine without extra delays.
-- **Profile scraping:** Visit individual pages — use conservative delays (default 8–18s). LinkedIn monitors profile view velocity.
-- Both modes reuse the existing `data/session.json` — no second login required.
+> **Warning:** Automating LinkedIn may violate their [User Agreement](https://www.linkedin.com/legal/user-agreement). This project is provided for educational purposes only. Use at your own risk. The author is not responsible for any account restrictions, bans, or other consequences resulting from its use.
 
+LinkedIn's User Agreement prohibits scraping and automating bulk connection requests without permission. Using this tool may result in temporary account restrictions, permanent account bans, or legal action in extreme cases.
+
+**Use responsibly.**
