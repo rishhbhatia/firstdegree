@@ -123,7 +123,7 @@ Eliminates the "I bought it, now what?" confusion. Most drop-off happens in the 
 
 ## 7. Cross-Platform Scheduler Docs
 **Priority:** P1
-**Status:** pending
+**Status:** complete
 
 ### Goal
 Document scheduler setup for Linux and Windows in the README, since `scheduler/install.sh` is macOS-only (launchd).
@@ -146,7 +146,7 @@ A significant chunk of developer buyers will be on Linux or Windows. Without thi
 
 ## 8. Better Error Messages
 **Priority:** P1
-**Status:** pending
+**Status:** complete
 
 ### Goal
 When something goes wrong, tell the user exactly how to fix it. Audit the most common failure modes and add recovery instructions.
@@ -162,7 +162,7 @@ When something goes wrong, tell the user exactly how to fix it. Audit the most c
 
 ## 9. README Refresh
 **Priority:** P1
-**Status:** pending
+**Status:** complete
 
 ### Goal
 Rewrite the README to feel like a product page, not developer docs.
@@ -187,6 +187,62 @@ After `import_contacts.py` runs successfully, automatically print a preview of t
 
 ### Why
 Catches template issues (wrong name, message too long, missing placeholders) immediately after import, before the user runs the bot.
+
+---
+
+## 12. Session-Expired Mid-Run Loop Abort (Bug Fix)
+**Priority:** P0
+**Status:** pending
+
+### Goal
+When a LinkedIn session expires during a run, abort the entire loop immediately instead of continuing to the next contact.
+
+### What's broken
+In `linkedin_bot.py`, `send_connection_request` detects session expiry and returns `{"status": "failed", "error": "Session expired mid-run"}`. But `run_outreach` treats this like any other failure and moves on to the next contact. Every remaining contact in the batch silently fails with the same error.
+
+### Fix
+In `run_outreach` (the contact loop), check if the returned error is `"Session expired mid-run"`. If so, abort the loop early and raise a `RuntimeError` with the message: `"Session expired mid-run. Delete data/session.json and re-run to log in again."` `run.py` already catches `RuntimeError` and prints it cleanly.
+
+### Why
+This is the #1 support scenario. The user thinks 15 requests failed when only 0 sent. They'll re-run, get confused, and think the tool is broken.
+
+---
+
+## 13. Rendered Message Length Validation (Bug Fix)
+**Priority:** P0
+**Status:** pending
+
+### Goal
+Validate message length after substituting `{first_name}` and `{company}` per-contact, not just the raw template at load time.
+
+### What's broken
+`run.py:load_template` warns if the raw template is missing placeholders but never checks length. After substitution, a long company name like "Northeastern University School of Law" can push the rendered message over LinkedIn's 300-char limit, causing a silent send failure.
+
+### Fix
+In `run_outreach` (or before calling `send_connection_request`), after rendering the note via `template.format(...)`, check `len(note) > 300`. If so, log a warning and skip that contact with status `skipped`, printing: `"Rendered message is NNN chars (limit 300). Shorten your template or company name for this contact."`
+
+### Why
+A user with a template sitting at 265 chars won't hit this until a long company name pushes them over. They'll see a failed send with no explanation.
+
+---
+
+## 14. Venv Activation Guidance in Setup Output
+**Priority:** P1
+**Status:** pending
+
+### Goal
+After `setup.sh` completes, tell users they can activate the venv to drop the `venv/bin/` prefix from every command.
+
+### What's missing
+The setup output currently shows commands like `venv/bin/python run.py`. Most developers will try `python3 run.py`, get a `ModuleNotFoundError`, and assume something is broken. The setup output should add one line:
+
+```
+Tip: run  source venv/bin/activate  once per terminal session to use
+     plain 'python' and 'playwright' commands without the venv/bin/ prefix.
+```
+
+### Why
+This is a routine Python friction point that non-venv-savvy buyers will hit on their first command after setup.
 
 ---
 
