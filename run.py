@@ -173,6 +173,17 @@ def main():
     template = load_template(args.template)
     logger.info("Template loaded (%d chars)", len(template))
 
+    # Check template length using a worst-case sample render
+    _sample = template.replace("{first_name}", "A").replace("{company}", "B")
+    if len(_sample) > 300:
+        _over = len(_sample) - 300
+        print(
+            f"ERROR: Message too long: {len(_sample)} chars (LinkedIn max is 300). "
+            f"Trim {_over} characters from message_template.txt",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+
     # ── Rate limit checks ────────────────────────────────────────────────────
 
     today_str    = date.today().isoformat()

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 import random
+import sys
 import time
 from pathlib import Path
 
@@ -183,6 +184,7 @@ def send_connection_request(page: Page, contact: dict, note_text: str) -> dict:
 
         # Check for session expiry during run
         if _is_login_page(page.url):
+            print("Session expired. Delete data/session.json and re-run to log in again.")
             return {"status": "failed", "error": "Session expired mid-run"}
 
         # Check for 404 / profile not found
@@ -498,13 +500,19 @@ def run_outreach(
     summary = {"attempted": 0, "succeeded": 0, "failed": 0}
 
     with sync_playwright() as pw:
-        browser = pw.chromium.launch(
-            headless=False,
-            args=[
-                "--no-sandbox",
-                "--disable-blink-features=AutomationControlled",
-            ],
-        )
+        try:
+            browser = pw.chromium.launch(
+                headless=False,
+                args=[
+                    "--no-sandbox",
+                    "--disable-blink-features=AutomationControlled",
+                ],
+            )
+        except Exception as e:
+            if "executable" in str(e).lower() or "chromium" in str(e).lower() or "browser" in str(e).lower():
+                print("Chromium not found. Run: playwright install chromium")
+                sys.exit(1)
+            raise
 
         # Build context — load saved session if available
         ctx_kwargs = {

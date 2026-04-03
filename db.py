@@ -71,11 +71,17 @@ VALID_STATUSES = {
 # ── Connection helper ─────────────────────────────────────────────────────────
 
 def _connect(db_path: str) -> sqlite3.Connection:
-    conn = sqlite3.connect(db_path)
+    conn = sqlite3.connect(db_path, timeout=5)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA foreign_keys=ON")
     return conn
+
+
+def _db_locked_exit() -> None:
+    import sys
+    print("Database is locked — another instance may be running. Wait a moment and try again.")
+    sys.exit(1)
 
 
 # ── Public API ────────────────────────────────────────────────────────────────
@@ -83,8 +89,13 @@ def _connect(db_path: str) -> sqlite3.Connection:
 def init_db(db_path: str) -> None:
     """Create tables if they don't exist."""
     Path(db_path).parent.mkdir(parents=True, exist_ok=True)
-    with _connect(db_path) as conn:
-        conn.executescript(SCHEMA)
+    try:
+        with _connect(db_path) as conn:
+            conn.executescript(SCHEMA)
+    except sqlite3.OperationalError as e:
+        if "database is locked" in str(e).lower():
+            _db_locked_exit()
+        raise
     logger.debug("Database initialised at %s", db_path)
 
 
@@ -112,11 +123,16 @@ def insert_contact(
 
 def get_pending_contacts(db_path: str, limit: int) -> list[dict]:
     """Return up to `limit` pending contacts ordered by id."""
-    with _connect(db_path) as conn:
-        rows = conn.execute(
-            "SELECT * FROM contacts WHERE status = 'pending' ORDER BY id LIMIT ?",
-            (limit,),
-        ).fetchall()
+    try:
+        with _connect(db_path) as conn:
+            rows = conn.execute(
+                "SELECT * FROM contacts WHERE status = 'pending' ORDER BY id LIMIT ?",
+                (limit,),
+            ).fetchall()
+    except sqlite3.OperationalError as e:
+        if "database is locked" in str(e).lower():
+            _db_locked_exit()
+        raise
     return [dict(r) for r in rows]
 
 
@@ -130,17 +146,22 @@ def update_contact_status(
     if status not in VALID_STATUSES:
         raise ValueError(f"Invalid status: {status!r}. Must be one of {VALID_STATUSES}")
     contacted_at = datetime.utcnow().isoformat() if status == "contacted" else None
-    with _connect(db_path) as conn:
-        conn.execute(
-            """
-            UPDATE contacts
-            SET status = ?,
-                error_msg = ?,
-                contacted_at = COALESCE(?, contacted_at)
-            WHERE id = ?
-            """,
-            (status, error_msg, contacted_at, contact_id),
-        )
+    try:
+        with _connect(db_path) as conn:
+            conn.execute(
+                """
+                UPDATE contacts
+                SET status = ?,
+                    error_msg = ?,
+                    contacted_at = COALESCE(?, contacted_at)
+                WHERE id = ?
+                """,
+                (status, error_msg, contacted_at, contact_id),
+            )
+    except sqlite3.OperationalError as e:
+        if "database is locked" in str(e).lower():
+            _db_locked_exit()
+        raise
     logger.debug("Contact %d → %s", contact_id, status)
 
 
@@ -152,14 +173,19 @@ def log_run(
     failed: int,
 ) -> None:
     """Insert a daily_log entry."""
-    with _connect(db_path) as conn:
-        conn.execute(
-            """
-            INSERT INTO daily_log (run_date, attempted, succeeded, failed)
-            VALUES (?, ?, ?, ?)
-            """,
-            (run_date, attempted, succeeded, failed),
-        )
+    try:
+        with _connect(db_path) as conn:
+            conn.execute(
+                """
+                INSERT INTO daily_log (run_date, attempted, succeeded, failed)
+                VALUES (?, ?, ?, ?)
+                """,
+                (run_date, attempted, succeeded, failed),
+            )
+    except sqlite3.OperationalError as e:
+        if "database is locked" in str(e).lower():
+            _db_locked_exit()
+        raise
     logger.debug("Logged run: date=%s attempted=%d succeeded=%d failed=%d",
                  run_date, attempted, succeeded, failed)
 

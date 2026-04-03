@@ -52,10 +52,13 @@ def import_csv(csv_path: str, db_path: str) -> dict:
                 sys.exit(1)
 
             headers = {h.strip().lower() for h in reader.fieldnames}
+            found_cols = ", ".join(sorted(headers))
             missing = REQUIRED_COLUMNS - headers
             if missing:
                 print(
-                    f"ERROR: CSV is missing required columns: {', '.join(sorted(missing))}",
+                    f"ERROR: Missing required columns: {', '.join(sorted(missing))}. "
+                    f"Found: {found_cols}. "
+                    f"Expected: first_name, last_name, company, linkedin_url",
                     file=sys.stderr,
                 )
                 sys.exit(1)
