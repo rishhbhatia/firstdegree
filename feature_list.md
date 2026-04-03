@@ -228,7 +228,7 @@ A user with a template sitting at 265 chars won't hit this until a long company 
 
 ## 14. Venv Activation Guidance in Setup Output
 **Priority:** P1
-**Status:** pending
+**Status:** complete
 
 ### Goal
 After `setup.sh` completes, tell users they can activate the venv to drop the `venv/bin/` prefix from every command.
