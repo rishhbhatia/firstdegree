@@ -18,6 +18,12 @@ from pathlib import Path
 import db
 import linkedin_bot
 
+try:
+    import yaml
+    _YAML_AVAILABLE = True
+except ImportError:
+    _YAML_AVAILABLE = False
+
 # ── Defaults ──────────────────────────────────────────────────────────────────
 
 BASE_DIR       = Path(__file__).parent
@@ -27,6 +33,42 @@ DEFAULT_TEMPLATE = str(BASE_DIR / "message_template.txt")
 DEFAULT_LIMIT   = 18
 DAILY_MAX       = 20
 WEEKLY_MAX      = 100
+
+
+# ── Config loader ────────────────────────────────────────────────────────────
+
+def load_config(config_path: str = "config.yaml") -> dict:
+    """Load config.yaml if it exists; fall back to hardcoded defaults.
+
+    Returns a dict with keys: db_path, session_path, template_path,
+    daily_limit, run_time.
+    """
+    defaults = {
+        "db_path": DEFAULT_DB,
+        "session_path": DEFAULT_SESSION,
+        "template_path": DEFAULT_TEMPLATE,
+        "daily_limit": DEFAULT_LIMIT,
+        "run_time": "12:00",
+    }
+
+    path = Path(config_path)
+    if not path.exists():
+        return defaults
+
+    if not _YAML_AVAILABLE:
+        print(
+            f"WARNING: config.yaml found at {config_path} but PyYAML is not installed. "
+            "Run: pip install pyyaml",
+            file=sys.stderr,
+        )
+        return defaults
+
+    with path.open("r", encoding="utf-8") as fh:
+        data = yaml.safe_load(fh) or {}
+
+    # Merge loaded values over defaults
+    cfg = {**defaults, **{k: v for k, v in data.items() if k in defaults and v is not None}}
+    return cfg
 
 
 # ── Logging setup ─────────────────────────────────────────────────────────────
@@ -73,24 +115,35 @@ def load_template(template_path: str) -> str:
 # ── Main ──────────────────────────────────────────────────────────────────────
 
 def main():
+    # Pre-parse --config so we can load it before building the full parser
+    pre_parser = argparse.ArgumentParser(add_help=False)
+    pre_parser.add_argument("--config", default="config.yaml")
+    pre_args, _ = pre_parser.parse_known_args()
+
+    cfg = load_config(pre_args.config)
+
     parser = argparse.ArgumentParser(
         description="LinkedIn Outreach — daily connection request runner"
     )
     parser.add_argument(
-        "--db", default=DEFAULT_DB,
-        help=f"SQLite database path (default: {DEFAULT_DB})",
+        "--config", default="config.yaml",
+        help="Path to config.yaml (default: config.yaml)",
     )
     parser.add_argument(
-        "--session", default=DEFAULT_SESSION,
-        help=f"Browser session file path (default: {DEFAULT_SESSION})",
+        "--db", default=cfg["db_path"],
+        help=f"SQLite database path (default: {cfg['db_path']})",
     )
     parser.add_argument(
-        "--template", default=DEFAULT_TEMPLATE,
-        help=f"Message template file (default: {DEFAULT_TEMPLATE})",
+        "--session", default=cfg["session_path"],
+        help=f"Browser session file path (default: {cfg['session_path']})",
     )
     parser.add_argument(
-        "--limit", type=int, default=DEFAULT_LIMIT,
-        help=f"Max connections to send in this run (default: {DEFAULT_LIMIT})",
+        "--template", default=cfg["template_path"],
+        help=f"Message template file (default: {cfg['template_path']})",
+    )
+    parser.add_argument(
+        "--limit", type=int, default=cfg["daily_limit"],
+        help=f"Max connections to send in this run (default: {cfg['daily_limit']})",
     )
     parser.add_argument(
         "--dry-run", action="store_true",

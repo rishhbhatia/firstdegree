@@ -1,0 +1,25 @@
+# LinkedIn Outreach — Configuration File
+#
+# Copy this file to config.yaml and edit as needed:
+#   cp config.example.yaml config.yaml
+#
+# CLI flags always override values set here.
+# All paths can be absolute or relative to the project root.
+
+# Path to the SQLite database file
+db_path: data/contacts.db
+
+# Path to the Playwright browser session file
+# Delete this file to force a fresh login
+session_path: data/session.json
+
+# Path to the connection request message template
+# Use {first_name} and {company} as placeholders (keep under ~270 chars)
+template_path: message_template.txt
+
+# Maximum number of connection requests to send per run
+# Hard limits (DAILY_MAX=20, WEEKLY_MAX=100) are enforced on top of this
+daily_limit: 18
+
+# Scheduled run time (used by the launchd scheduler, HH:MM format)
+run_time: "12:00"
